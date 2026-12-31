@@ -27,6 +27,7 @@ use OCA\DocumentServer\IPC\IPCFactory;
 use OCA\DocumentServer\IPC\MemcacheIPCFactory;
 use OCA\DocumentServer\IPC\RedisIPCFactory;
 use OCA\DocumentServer\JSSettingsHelper;
+use OCA\DocumentServer\Listener\ExtensionParamsListener;
 use OCA\DocumentServer\OnlyOffice\AutoConfig;
 use OCA\DocumentServer\OnlyOffice\BundledFormats;
 use OCA\DocumentServer\OnlyOffice\URLDecoder;
@@ -37,6 +38,7 @@ use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
+use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\AppFramework\IAppContainer;
 use OCP\Files\IRootFolder;
 use OCP\IURLGenerator;
@@ -52,6 +54,8 @@ class Application extends App implements IBootstrap {
 	}
 
 	public function register(IRegistrationContext $context): void {
+		$context->registerEventListener(BeforeTemplateRenderedEvent::class, ExtensionParamsListener::class);
+
 		$context->registerService(IIPCFactory::class, function (IAppContainer $c) {
 			$factory = new IPCFactory();
 			$factory->registerBackend($c->get(DatabaseIPCFactory::class));

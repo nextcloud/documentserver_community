@@ -32,10 +32,36 @@ class JSSettingsHelper {
 		$this->config = $config;
 	}
 
-	public function extend(array $settings) {
+	/**
+	 * Where api.js has to load the editor from, or null when the connector
+	 * does not point at this app.
+	 *
+	 * Not the directory api.js itself was loaded from: the editor page reaches
+	 * sdkjs and opens its co-editing channel with paths relative to where it
+	 * is, and those only resolve under the full 3rdparty prefix.
+	 */
+	public function getExtensionUrl(): ?string {
 		$documentServerUrl = $this->config->getAppValue('onlyoffice', 'DocumentServerUrl');
-		if (strpos($documentServerUrl, 'apps/documentserver_community')) {
-			$url = rtrim($documentServerUrl, '/') . '/3rdparty/onlyoffice/documentserver/web-apps/';
+		if (!strpos($documentServerUrl, 'apps/documentserver_community')) {
+			return null;
+		}
+		$base = rtrim($documentServerUrl, '/');
+		// some admins pointed the connector at the full prefix to get around
+		// #412; it must not be added a second time
+		$prefix = '/3rdparty/onlyoffice/documentserver';
+		if (substr($base, -strlen($prefix)) !== $prefix) {
+			$base .= $prefix;
+		}
+		return $base . '/web-apps/';
+	}
+
+	/**
+	 * The `\OCP\Config` `js` hook, which Nextcloud 34 and older emit while
+	 * writing oc.js. See Listener\ExtensionParamsListener for Nextcloud 35.
+	 */
+	public function extend(array $settings) {
+		$url = $this->getExtensionUrl();
+		if ($url !== null) {
 			$settings['array']['extensionParams'] = json_encode([
 				'url' => $url
 			]);
