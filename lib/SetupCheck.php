@@ -54,19 +54,53 @@ class SetupCheck {
 		if (!is_executable(ConverterBinary::BINARY_DIRECTORY . '/x2t')) {
 			return "can't execute x2t binary, ensure php can execute binaries in the app folder";
 		}
-		$ldError = $this->lddError();
-		if (strpos($ldError, 'ld-linux') !== false) {
+		$result = $this->ldd();
+		if ($result === null) {
+			return "could not check the dependencies of the x2t binary, `ldd` is not available";
+		}
+		[$output, $error] = $result;
+		return self::hintForLoaderError($output, $error);
+	}
+
+	/**
+	 * Turn what `ldd` complained about into something an admin can act on.
+	 *
+	 * Both streams are needed: glibc's `ldd` folds the loader's own complaints
+	 * into its standard output, others use standard error. Of the output only
+	 * the "not found" lines count, because a healthy listing names ld-linux
+	 * too.
+	 *
+	 * The glibc version is read from the loader's message rather than written
+	 * down here: what the converter needs moves with every document server
+	 * release (#414).
+	 */
+	public static function hintForLoaderError(string $output, string $error): string {
+		$missing = preg_grep('/not found/', explode("\n", $output));
+		$error = trim($error . "\n" . implode("\n", $missing));
+
+		// checked first: the library it is missing from can be ld-linux itself,
+		// which must not be taken for a musl system
+		if (preg_match_all('/version `GLIBC_([0-9.]+)\' not found/', $error, $matches)) {
+			$versions = $matches[1];
+			usort($versions, 'version_compare');
+			return 'glibc version ' . end($versions) . ' or higher is required';
+		} elseif (strpos($error, 'version `GLIBC_') !== false) {
+			// GLIBC_PRIVATE and the like: still glibc, with no number to quote
+			return "a newer glibc is required";
+		} elseif (strpos($error, 'ld-linux') !== false) {
 			return "using a musl libc based distribution is not supported";
-		} elseif (strpos($ldError, 'version `GLIBC_') !== false) {
-			return "glibc version 2.17 or higher is required";
-		} elseif ($ldError) {
+		} elseif ($error) {
 			return "one or more dependencies are missing or outdated";
 		}
 
 		return '';
 	}
 
-	private function lddError(): string {
+	/**
+	 * @return array{0: string, 1: string}|null what `ldd` wrote to stdout and
+	 *                                          stderr, null if it could not run
+	 */
+	private function ldd(): ?array {
 		$descriptorSpec = [
 			0 => ["pipe", "r"],// stdin
 			1 => ["pipe", "w"],// stdout
@@ -74,11 +108,22 @@ class SetupCheck {
 		];
 
 		$pipes = [];
-		proc_open('ldd x2t', $descriptorSpec, $pipes, ConverterBinary::BINARY_DIRECTORY, []);
+		// the environment x2t itself is run with, so that a bundled library is
+		// not reported as missing. And the handle has to be kept: PHP closes the
+		// pipes as soon as the process resource is freed
+		$process = proc_open('ldd x2t', $descriptorSpec, $pipes, ConverterBinary::BINARY_DIRECTORY, ["LD_LIBRARY_PATH" => "."]);
+		if ($process === false) {
+			return null;
+		}
 
 		@fclose($pipes[0]);
+		$output = @stream_get_contents($pipes[1]);
 		$error = @stream_get_contents($pipes[2]);
+		// 127 is the shell saying there is no such command
+		if (proc_close($process) === 127) {
+			return null;
+		}
 
-		return trim($error);
+		return [(string)$output, (string)$error];
 	}
 }
